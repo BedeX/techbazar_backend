@@ -1,41 +1,61 @@
-import express from 'express'
-import cors from 'cors'
-import dotenv from 'dotenv'
-import cloudinary from './cloudinaryConfig.js'
+import express from "express";
+import cors from "cors";
+import dotenv from "dotenv";
+import multer from "multer";
 
-dotenv.config()
-const app=express()
-app.use(cors())
-app.use(express.json({limit:"5mb"}))
+import cloudinary from "./cloudinaryConfig.js";
 
-//feltöltés végpont:
-app.post('/api/uploadImage', async (req,resp)=>{
+dotenv.config();
+
+const app = express();
+
+app.use(cors());
+app.use(express.json());
+
+const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024 }
+});
+
+// Képfeltöltés
+app.post("/api/upload", upload.single("image"), async (req, res) => {
     try {
-        const {image}=req.body
-        const uploadResponse=await cloudinary.uploader.upload(image,{folder:"techbazar"})
-        resp.json({
-            serverMsg:"Image uploaded!",
-            url:uploadResponse.secure_url,
-            public_id:uploadResponse.public_id
-        })
-    } catch (error) {
-        console.log(error);
-        resp.status(500).json({serverMsg:"Upload failed!"})
-    }
-})
+        if (!req.file) return res.status(400).json({ msg: "Nincs feltöltött kép!" });
 
-//törlés végpont:
-app.post('/api/deleteImage', async (req,resp)=>{
-    try {
-        const {public_id}=req.body
-        const deleteResult=await cloudinary.uploader.destroy(public_id)
-        if(deleteResult.result=="ok") resp.json({serverMsg:"Kép sikeresen törölve!"})
-        else resp.status(404).json({serverMsg:"A kép nem található vagy törölve van"})
+        const result = await new Promise((resolve, reject) => {
+            cloudinary.uploader.upload_stream(
+                { folder: "techbazar" },
+                (error, result) => {
+                    if (error) reject(error);
+                    else resolve(result);
+                }
+            ).end(req.file.buffer);
+        });
+        res.json({url: result.secure_url,public_id: result.public_id});
+
     } catch (error) {
-        console.log(error);
-        resp.status(500).json({serverMsg:"Nem sikerült törölni a képet"})
+        console.error(error);
+        res.status(500).json({ msg: "A feltöltés sikertelen!" });
     }
-})
+});
+
+
+//törlés
+// Kép törlése
+app.post("/api/delete-image", async (req, res) => {
+    try {
+        const { public_id } = req.body;
+        if (!public_id)  return res.status(400).json({ msg: "Hiányzó public_id!" });
+        const result = await cloudinary.uploader.destroy(public_id);
+        if (result.result === "ok") return res.json({ msg: "A kép sikeresen törölve!" });
+        if (result.result === "not found") return res.status(404).json({ msg: "A kép nem található!" });
+        return res.status(400).json({ msg: "A kép törlése nem sikerült!" });
+    } catch (error) {
+        console.error("Cloudinary törlési hiba:", error);
+        res.status(500).json({ msg: "Szerverhiba a képtörlés során!" });
+    }
+});
 
 const port=process.env.PORT || 8000
-app.listen(port,()=>console.log(`Server listening on port: ${port}`))
+
+app.listen(port,()=>console.log(`listening on port ${port}...`))
